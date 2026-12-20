@@ -1,70 +1,70 @@
-# integration.py
+"""Numerical integration methods with optional GPU acceleration."""
 
+import warnings
 import numpy as np
 from scipy.integrate import trapezoid, quad
-from .utils import choose_backend
+from .utils import choose_backend, cp, CUPY_AVAILABLE
+
 
 def trapezoidal_integral(x, y, use_gpu=None):
     """
-    Compute the integral using the trapezoidal rule.
+    Compute the definite integral using the composite trapezoidal rule.
 
     Parameters:
-        x (array): Array of x values (must be monotonically increasing)
-        y (array): Array of y values corresponding to x
-        use_gpu (bool): Whether to use GPU calculation
+        x (array-like): Monotonically increasing x values.
+        y (array-like): Corresponding y values.
+        use_gpu (bool or None): Whether to use GPU calculation if available.
 
     Returns:
-        float: Approximate integral value
+        float: Approximate integral value.
     """
-    xp = choose_backend(use_gpu) # because we use choose_backend, if use_gpu=False return np
+    xp = choose_backend(use_gpu)
 
-    # if CuPy is used move data to the GPU
-    if xp.__name__ == 'cupy' and use_gpu:
-        x_arr = xp.asarray(x)
-        y_arr = xp.asarray(y)
+    if xp.__name__ == "cupy":
+        x_arr = xp.asarray(x, dtype=xp.float64)
+        y_arr = xp.asarray(y, dtype=xp.float64)
         dx = x_arr[1:] - x_arr[:-1]
         y_sum = y_arr[:-1] + y_arr[1:]
         integral = xp.sum(dx * y_sum) / 2.0
-        return float(integral.get()) # give CuPy result to the CPU
-    else:
-        # if there is no numpy or cupy do fallback
-        return trapezoid(y, x) # SciPy trapezoid used directly, y and x must be numpy arrays anyway
+        return float(integral.get())
+
+    x_np = np.asarray(x, dtype=float)
+    y_np = np.asarray(y, dtype=float)
+    return float(trapezoid(y_np, x_np))
 
 
 def analytical_integral(func, a, b, use_gpu=False, num_points=1000):
-    # If use_gpu, try to use CuPy
+    """
+    Compute the definite integral of a callable function over [a, b].
+
+    On CPU, uses SciPy's adaptive quadrature (`scipy.integrate.quad`).
+    On GPU (when CuPy is available), evaluates `func` on a dense GPU grid and
+    integrates via the GPU trapezoidal rule without redundant CPU-GPU transfers.
+
+    Returns:
+        tuple[float, float]: (integral_value, error_estimate)
+    """
     if use_gpu:
+        if not CUPY_AVAILABLE:
+            warnings.warn(
+                "CuPy not available. Falling back to CPU for integration.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return quad(func, a, b)
+
         try:
-            import cupy as cp
-            # print("INFO: Attempting GPU analytical integral with CuPy.") # For debugging
-            x = cp.linspace(a, b, num_points)
-            y = func(x) # func should process cupy arrays
+            x_gpu = cp.linspace(a, b, num_points, dtype=cp.float64)
+            y_gpu = func(x_gpu)
+            integral_val = trapezoidal_integral(x_gpu, y_gpu, use_gpu=True)
+            error_estimate = abs(integral_val) * ((b - a) / num_points) ** 2 / 12.0
+            return integral_val, float(error_estimate)
+        except Exception as exc:
+            warnings.warn(
+                f"Error during CuPy integration ({exc}). Falling back to CPU.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return quad(func, a, b)
 
-            integral_val = trapezoidal_integral(x.get(), y.get(), use_gpu=True) # sending numpy array to trapezoidal_integral
-                                                                              # or trapezoidal_integral should accept cupy arrays
-                                                                              # since func(x) returns a cupy array, get() is needed to convert to numpy
-                                                                              # or trapezoidal_integral should correctly process cupy arrays.
-                                                                              # Current trapezoidal_integral does cp.asarray(x), so get() is not strictly necessary
-
-            # If calculation was done with CuPy, integral_val should already be a float.
-            # Error estimation, a simple formula for the trapezoidal rule
-            # This is only an approximate error estimate, not as accurate as quad.
-            error_estimate = abs(integral_val) * ((b - a) / num_points)**2 / 12
-
-            return integral_val, error_estimate # return 2 values
-
-        except ImportError:
-            print("CuPy not available. Falling back to CPU for analytical integral.")
-            # Fall back to CPU if CuPy is not present
-            return quad(func, a, b) # quad already returns (integral, error)
-        except Exception as e:
-            print(f"Error during CuPy analytical integral: {e}. Falling back to CPU.")
-            # Fall back to CPU if another error occurs with CuPy
-            return quad(func, a, b) # quad already returns (integral, error)
-    else:
-        # If use_gpu=False, directly use quad on CPU
-        # print("INFO: Performing CPU analytical integral with SciPy quad.") # For debugging
-        return quad(func, a, b) # quad already returns (integral, error)
-
-
-        
+    return quad(func, a, b)

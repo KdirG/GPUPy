@@ -1,56 +1,64 @@
-# differentiation.py
+"""Numerical differentiation methods with optional GPU acceleration."""
+
 import numpy as np
 from .gpu_support import gradient_gpu
 
-def compute_derivative(data, dx=1.0, method='auto', use_gpu=False):
+
+def compute_derivative(data, dx=1.0, method="auto", use_gpu=False):
     """
-    Compute derivative of input data using different methods.
-    
+    Compute the numerical derivative of input data.
+
     Parameters:
-        data: array-like
+        data: array-like (at least 2 elements)
         dx: step size (default: 1.0)
-        method: 'auto', 'forward', 'backward', 'central'
-        use_gpu: True to use GPU-accelerated version if available
+        method: 'auto', 'forward', 'backward', or 'central'
+        use_gpu: True to use GPU-accelerated gradient when available
+
     Returns:
-        Approximate derivative
+        numpy.ndarray: Approximate derivative
     """
-    if use_gpu:  # GPU integration
-        return gradient_gpu(data, dx)
-    if method == 'auto':
-        return np.gradient(data, dx)
-    elif method == 'forward':
-        return forward_diff(data, dx)
-    elif method == 'backward':
-        return backward_diff(data, dx)
-    elif method == 'central':
-        return central_diff(data, dx)
-    else:
-        raise ValueError("Invalid method. Choose 'auto', 'forward', 'backward', or 'central'.")
+    arr = np.asarray(data, dtype=float)
+    if arr.size < 2:
+        raise ValueError("Input data must contain at least 2 elements.")
+
+    if use_gpu:
+        return gradient_gpu(arr, dx)
+
+    if method == "auto":
+        return np.gradient(arr, dx)
+    if method == "forward":
+        return forward_diff(arr, dx)
+    if method == "backward":
+        return backward_diff(arr, dx)
+    if method == "central":
+        return central_diff(arr, dx)
+
+    raise ValueError("Invalid method. Choose 'auto', 'forward', 'backward', or 'central'.")
+
 
 def forward_diff(data, dx=1.0):
-    """Forward difference method for array data."""
-    result = np.zeros_like(data)
-    result[:-1] = (data[1:] - data[:-1]) / dx
-    result[-1] = result[-2]  # Handle boundary
+    """Forward difference approximation for 1D array data."""
+    arr = np.asarray(data, dtype=float)
+    result = np.zeros_like(arr, dtype=float)
+    result[:-1] = (arr[1:] - arr[:-1]) / dx
+    result[-1] = result[-2]
     return result
+
 
 def backward_diff(data, dx=1.0):
-    """Backward difference method for array data."""
-    result = np.zeros_like(data)
-    result[1:] = (data[1:] - data[:-1]) / dx
-    result[0] = result[1]  # Handle boundary
+    """Backward difference approximation for 1D array data."""
+    arr = np.asarray(data, dtype=float)
+    result = np.zeros_like(arr, dtype=float)
+    result[1:] = (arr[1:] - arr[:-1]) / dx
+    result[0] = result[1]
     return result
+
 
 def central_diff(data, dx=1.0):
-    """Central difference method for array data."""
-    result = np.zeros_like(data)
-    result[1:-1] = (data[2:] - data[:-2]) / (2 * dx)
-    result[0] = (data[1] - data[0]) / dx  # Forward diff for first point
-    result[-1] = (data[-1] - data[-2]) / dx  # Backward diff for last point
+    """Central difference approximation for 1D array data."""
+    arr = np.asarray(data, dtype=float)
+    result = np.zeros_like(arr, dtype=float)
+    result[1:-1] = (arr[2:] - arr[:-2]) / (2.0 * dx)
+    result[0] = (arr[1] - arr[0]) / dx
+    result[-1] = (arr[-1] - arr[-2]) / dx
     return result
-
-
-
-    
-    
-    
