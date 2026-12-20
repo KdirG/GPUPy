@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "GPUPy"
+version = "0.2.0"
+description = "GPU-Accelerated Numerical Methods Library for Python"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Kadir Göçer", email = "kadirgocer02@outlook.com" },
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = [
+    "numpy>=1.20.0",
+    "scipy>=1.7.0",
+    "matplotlib>=3.3.0",
+]
+
+[project.optional-dependencies]
+gpu = ["cupy>=10.0.0"]
+app = ["gradio>=4.0.0"]
+dev = ["pytest>=7.0.0"]
+
+[project.urls]
+Homepage = "https://github.com/KdirG/GPUPy"
+Repository = "https://github.com/KdirG/GPUPy"
+Issues = "https://github.com/KdirG/GPUPy/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["GPUPy*"]
+exclude = ["GPUPy.tests*", "GPUPy.benchmarks*", "GPUPy.examples*", "GPUPy.notebooks*"]
+
+[tool.pytest.ini_options]
+testpaths = ["GPUPy/tests"]
+pythonpath = ["."]

@@ -1,0 +1,7 @@
+numpy>=1.20.0
+scipy>=1.7.0
+matplotlib>=3.3.0
+gradio>=4.0.0
+pytest>=7.0.0
+# Optional GPU acceleration (install the package matching your CUDA version, e.g. cupy-cuda12x):
+# cupy>=10.0.0

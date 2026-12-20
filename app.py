@@ -1,12 +1,13 @@
 import gradio as gr
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import time
-import sys
 import os
 import ast
-import gc
-import uuid 
+import tempfile
+import uuid
 # GPU memory cleanup utility
 def cleanup_gpu_memory():
     try:
@@ -28,7 +29,8 @@ try:
         newton_raphson,
         minimize_scalar_wrapper,
         minimize_wrapper,
-        compile_function_from_string
+        compile_function_from_string,
+        create_ode_func_from_string,
     )
     GPUPY_AVAILABLE = True
 except ImportError as e:
@@ -48,39 +50,21 @@ except ImportError as e:
     def minimize_scalar_wrapper(*args, **kwargs): return "Error: GPUPy not loaded."
     def minimize_wrapper(*args, **kwargs): return "Error: GPUPy not loaded."
     def compile_function_from_string(func_str, var='x'): return lambda x: 0
+    def create_ode_func_from_string(func_str, use_gpu_for_func_creation=False): return lambda y, t: 0
 
 
-def safe_eval(expr, allowed_names=None):
-    """Safely evaluate string expressions"""
-    if allowed_names is None:
-        allowed_names = ['__builtins__', 'list', 'dict', 'tuple', 'set', 'frozenset', 'np']
-    
-    # type control
-    if not isinstance(expr, (str, bytes)):
+def safe_eval(expr):
+    """Safely parse literal Python numeric structures (lists, tuples, numbers)."""
+    if not isinstance(expr, str):
         raise TypeError(f"Expression must be a string, got {type(expr)}")
-    
+
     if not expr.strip():
         raise ValueError("Expression cannot be empty")
-    
+
     try:
-        # Parse the expression
-        parsed = ast.parse(expr, mode='eval')
-        
-        # Create a safe namespace
-        safe_dict = {"__builtins__": {}}
-        # adding numpy to the safe list
-        safe_dict['np'] = np 
-        
-        for name in allowed_names:
-            if name in globals():
-                safe_dict[name] = globals()[name]
-        
-        
-        compiled_code = compile(parsed, '<string>', 'eval')
-        return eval(compiled_code, safe_dict)
-        
-    except (ValueError, SyntaxError, NameError, TypeError) as e:
-        raise ValueError(f"Invalid expression: {e}")
+        return ast.literal_eval(expr.strip())
+    except (ValueError, SyntaxError) as e:
+        raise ValueError(f"Invalid literal expression: {e}") from e
 
 
 def run_and_measure(func, *args, use_gpu=False, **kwargs):
@@ -227,7 +211,7 @@ def interpolate_func_en(x_str, y_str, x_new_str, method, bc_type):
         plt.grid(True, alpha=0.3)
         plt.tight_layout()
         
-        plot_path = f"interpolation_plot_{uuid.uuid4()}.png" # Benzersiz dosya adı
+        plot_path = os.path.join(tempfile.gettempdir(), f"gpupy_interpolation_{uuid.uuid4()}.png")
         plt.savefig(plot_path, dpi=150, bbox_inches='tight')
         plt.close()
 
@@ -254,41 +238,21 @@ def solve_ode_func_en(func_str, y0_str, t_str, ode_method):
         if len(t) < 2:
             return "Error: At least 2 time points required", None
 
-        def ode_func_wrapper(y, t, *args):
-            """Safe ODE function wrapper"""
+        compiled_ode = create_ode_func_from_string(func_str)
+
+        def ode_func_wrapper(y, t_val, *args):
+            """Safe AST-validated ODE function wrapper."""
             try:
-                # Create safe execution environment
-                exec_globals = {
-                    'y': y, 't': t, 'np': np,
-                    'sin': np.sin, 'cos': np.cos, 'exp': np.exp, 'log': np.log,
-                    'sqrt': np.sqrt, 'abs': np.abs, 'pi': np.pi, 'e': np.e
-                }
-                
-                # Add cupy if available and if working with GPU arrays
-                try:
-                    import cupy as cp
-                    if hasattr(y, '__array_interface__') and 'cupy' in str(type(y)):
-                        exec_globals['cp'] = cp
-                except ImportError:
-                    pass
-                
-                result = eval(func_str, exec_globals)
-                
-                # Ensure result is array-like, especially for multi-dimensional y where a scalar might be returned by error
+                result = compiled_ode(y, t_val)
                 if isinstance(result, (list, tuple)):
                     return np.array(result, dtype=np.float64)
-                elif np.isscalar(result) and len(y) > 1:
-                    # If func_str defines a single scalar output for a multi-dim system,
-                    # this is likely an error in func_str for a system.
-                    # For now, replicate it to match y's dimension for compatibility, or raise an error.
-                    # Raising an error is often better for clarity.
-                    # raise ValueError("ODE function returned a scalar for a multi-dimensional y. Expected an array/list.")
-                    return np.array([result] * len(y), dtype=np.float64) # Fallback: Replicate scalar to match y's size
-                elif np.isscalar(result) and len(y) == 1: # Single-dimension ODE, scalar is fine
-                    return np.array([result], dtype=np.float64)
-                return result # If already a numpy array
+                if np.isscalar(result):
+                    if len(y) > 1:
+                        return np.full(len(y), float(result), dtype=np.float64)
+                    return np.array([float(result)], dtype=np.float64)
+                return result
             except Exception as e:
-                raise ValueError(f"Error evaluating ODE function string: {e}")
+                raise ValueError(f"Error evaluating ODE function string: {e}") from e
 
         # Take CPU and GPU output
         cpu_output = run_and_measure(odeint_wrapper, ode_func_wrapper, y0, t, use_gpu=False, method=ode_method)
@@ -329,47 +293,35 @@ def solve_ode_func_en(func_str, y0_str, t_str, ode_method):
         plt.grid(True, alpha=0.3)
         plt.tight_layout()
         
-        # Unique file name generated
-        plot_path = f"ode_solution_plot_{uuid.uuid4()}.png"
-        
- 
-        
+        plot_path = os.path.join(tempfile.gettempdir(), f"gpupy_ode_{uuid.uuid4()}.png")
         plt.savefig(plot_path, dpi=150, bbox_inches='tight')
-        plt.close() # Figure'ı kapatmak önemli
+        plt.close()
         
-        #Define the variable n_show
-
         # n_show is only meaningful for arrays, not strings
         if isinstance(cpu_solution, np.ndarray):
             n_show = min(5, len(cpu_solution)) 
         else:
-            n_show = 0 # If cpu_solution is not an array, don't show points
+            n_show = 0
 
-        # cpu_solution_str ve gpu_solution_str oluşturma
         cpu_solution_str = ""
         if isinstance(cpu_solution, np.ndarray):
-            # Show first n_show elements, formatted
             for i in range(min(n_show, len(cpu_solution))):
-                # Check if it's a 1D array or a 2D array
                 if cpu_solution.ndim > 1:
                     cpu_solution_str += f"[{', '.join([f'{val:.8f}' for val in cpu_solution[i]])}]\n"
                 else:
                     cpu_solution_str += f"[{cpu_solution[i]:.8f}]\n"
         else:
-            cpu_solution_str = str(cpu_solution) # If it's an error string, use it directly
-
+            cpu_solution_str = str(cpu_solution)
 
         gpu_solution_str = ""
         if isinstance(gpu_solution, np.ndarray):
-            # Show first n_show elements, formatted
             for i in range(min(n_show, len(gpu_solution))):
                 if gpu_solution.ndim > 1:
                     gpu_solution_str += f"[{', '.join([f'{val:.8f}' for val in gpu_solution[i]])}]\n"
                 else:
                     gpu_solution_str += f"[{gpu_solution[i]:.8f}]\n"
         else:
-            gpu_solution_str = str(gpu_solution) # If it's an error string, use it directly
-
+            gpu_solution_str = str(gpu_solution)
 
         output_text = f"**CPU Solution (first {n_show} time points):**\n{cpu_solution_str}\n**CPU Time:** {cpu_time:.6f} s\n\n" \
                       f"**GPU Solution (first {n_show} time points):**\n{gpu_solution_str}\n**GPU Time:** {gpu_time:.6f} s\n" \
@@ -728,8 +680,8 @@ with gr.Blocks(title="GPUPy Numerical Methods Library", theme=gr.themes.Soft()) 
 
 if __name__ == "__main__":
     demo.launch(
-        server_name="127.0.0.1",   # Allow external access
-        server_port=7860,         # Default Gradio port
-        share=False,              # Set to True for public sharing
-        debug=True                # Enable debug mode
+        server_name="127.0.0.1",
+        server_port=7860,
+        share=False,
+        debug=False,
     )
